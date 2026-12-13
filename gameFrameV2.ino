@@ -1,7 +1,7 @@
 #include <SPI.h>
 #include <EEPROM.h>
 #include <Wire.h>
-#include <Time.h>
+#include <TimeLib.h> // Time.h is gone from the Time library since 1.5
 #include <DS1307RTC.h>
 #include <SdFat.h>
 #include <IniFileLite.h>
