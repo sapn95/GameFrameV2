@@ -1,12 +1,15 @@
 #include <SPI.h>
 #include <EEPROM.h>
 #include <Wire.h>
-#include <Time.h>
+#include <TimeLib.h> // Time.h is gone from the Time library since 1.5
 #include <DS1307RTC.h>
 #include <SdFat.h>
 #include <IniFileLite.h>
 #include <FastLED.h>
 #include <Entropy.h>
+// IRremote 3 compiles its sender too; Game Frame only receives, so the
+// parameterless IrSender.begin() is never called.
+#define SUPPRESS_ERROR_MESSAGE_FOR_BEGIN
 #include <IRremote.h>
 
 /***************************************************
@@ -30,6 +33,15 @@
 #define SD_CS    10  // Chip select line for SD card
 SdFat sd; // set filesystem
 SdFile myFile; // set filesystem
+SdFile sdRoot; // the root directory, for opening entries by index
+
+// SdFat 2 has no vwd(). Every caller that opens a directory entry by
+// index does so right after chdir("/"), so the root is what it needs.
+SdFile* rootDir()
+{
+  if (!sdRoot.isOpen()) sdRoot.open("/", O_RDONLY);
+  return &sdRoot;
+}
 
 #define BUFFPIXEL 16 // number of pixels to buffer when reading BMP files
 
@@ -317,7 +329,7 @@ void initGameFrame()
     // file indexes appear to loop after 2048
     for (int fileIndex = 0; fileIndex < 2048; fileIndex++)
     {
-      myFile.open(sd.vwd(), fileIndex, O_READ);
+      myFile.open(rootDir(), fileIndex, O_READ);
       if (myFile.isDir()) {
         Serial.println("---");
         if (displayFolderCount == true)
@@ -1188,7 +1200,7 @@ void nextImage()
   if (!clockAnimationActive) secondCounter = 0;
   baseTime = millis();
   holdTime = 0;
-  char folder[9];
+  char folder[13]; // getName() below writes up to 13 bytes
   sd.chdir("/");
   fileIndex = 0;
   offsetX = 0;
@@ -1265,7 +1277,7 @@ void nextImage()
         foundNewFolder = false;
         while (foundNewFolder == false)
         {
-          myFile.open(sd.vwd(), folderIndex, O_READ);
+          myFile.open(rootDir(), folderIndex, O_READ);
           if (myFile.isDir()) {
             foundNewFolder = true;
             i++;
@@ -1280,11 +1292,11 @@ void nextImage()
 
     while (foundNewFolder == false)
     {
-      myFile.open(sd.vwd(), folderIndex, O_READ);
+      myFile.open(rootDir(), folderIndex, O_READ);
       myFile.getName(folder, 13);
 
       // ignore system folders that start with "00"
-      if (myFile.isDir() && folder[0] != 48 && folder[1] != 48) {
+      if (myFile.isDir() && !(folder[0] == '0' && folder[1] == '0')) {
         foundNewFolder = true;
         Serial.print(F("Folder Index: "));
         Serial.println(folderIndex);
