@@ -1,0 +1,98 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  schedule:
+    # Weekly, so a change in the Arduino CLI or its index breaks here first.
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The Teensy core brings the compiler and the libraries the sketch uses
+  # (SdFat, IRremote, FastLED, Time, DS1307RTC, Entropy). No bot follows this
+  # pin; raise it by hand and let this workflow prove the build.
+  TEENSY_CORE: "1.62.0"
+  TEENSY_INDEX: https://www.pjrc.com/teensy/package_teensy_index.json
+
+jobs:
+  firmware:
+    name: firmware (${{ matrix.board }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Teensy LC fits only with link-time optimisation: 63,196 of 63,488
+          # bytes with core 1.62.0.
+          - board: teensyLC
+            options: opt=oslto
+          - board: teensy31
+            options: opt=o2std
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Nothing here pushes, and `pull_request` runs code from strangers.
+          persist-credentials: false
+      - uses: arduino/setup-arduino-cli@v2
+      - name: install the Teensy core
+        run: |
+          arduino-cli core update-index --additional-urls "${TEENSY_INDEX}"
+          arduino-cli core install "teensy:avr@${TEENSY_CORE}" --additional-urls "${TEENSY_INDEX}"
+      - name: compile
+        run: |
+          # The sketch folder must carry the sketch's name, and the repository
+          # folder does not.
+          mkdir -p build/gameFrameV2
+          cp gameFrameV2.ino build/gameFrameV2/
+          arduino-cli compile --additional-urls "${TEENSY_INDEX}" \
+            --fqbn "teensy:avr:${{ matrix.board }}" --board-options "${{ matrix.options }}" \
+            --libraries libraries --output-dir "out/${{ matrix.board }}" build/gameFrameV2
+      - uses: actions/upload-artifact@v7
+        with:
+          name: gameFrameV2-${{ matrix.board }}
+          path: out/${{ matrix.board }}/gameFrameV2.ino.hex
+          if-no-files-found: error
+
+  workflows:
+    name: lint workflows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Nothing here pushes, and `pull_request` runs code from strangers.
+          persist-credentials: false
+      - name: actionlint
+        uses: raven-actions/actionlint@v2.3.0
+        env:
+          # shellcheck's info and style notes are advisory here; a warning or
+          # worse blocks.
+          SHELLCHECK_OPTS: --severity=warning
+      - name: yamllint
+        run: pipx run yamllint .
+      - name: markdownlint
+        uses: DavidAnson/markdownlint-cli2-action@v25
+
+  secrets:
+    name: secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: gitleaks
+        uses: gitleaks/gitleaks-action@v3
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
